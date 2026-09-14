@@ -36,6 +36,7 @@ class AgentTool:
     description: str
     args_model: type[BaseModel]
     handler: ToolHandler
+    policy: "ToolPolicy | None" = None
 
     @property
     def args_schema(self) -> dict[str, Any]:
@@ -61,3 +62,11 @@ class ToolArgumentError(RuntimeError):
 
 class ToolExecutionError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class ToolPolicy:
+    timeout_seconds: float = 10
+    max_attempts: int = 1
+    concurrency_limit: int = 10
+    retryable: bool = False

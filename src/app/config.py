@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     redis_url: str | None = None
 
     llm_provider: str = "deepseek"
+    llm_gateway_enabled: bool = False
+    llm_gateway_base_url: str = "http://litellm:4000"
+    llm_gateway_api_key: str | None = Field(default=None, repr=False)
+    llm_gateway_model: str = "life-agent-default"
     deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str | None = None
@@ -31,6 +35,9 @@ class Settings(BaseSettings):
     llm_max_attempts: int = Field(default=3, ge=1, le=10)
     llm_retry_base_seconds: float = Field(default=0.5, ge=0)
     llm_retry_max_seconds: float = Field(default=8.0, ge=0)
+    tool_timeout_seconds: float = Field(default=10, gt=0)
+    tool_max_attempts: int = Field(default=2, ge=1, le=5)
+    tool_concurrency_limit: int = Field(default=10, ge=1)
     deepseek_input_cost_per_million_usd: float = Field(default=0, ge=0)
     deepseek_output_cost_per_million_usd: float = Field(default=0, ge=0)
 

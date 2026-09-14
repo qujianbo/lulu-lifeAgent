@@ -4,6 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.agent.graph import LifeAgentGraph
+from app.agent.tools.base import ToolPolicy
 from app.observability import LangSmithMonitor
 from app.observability.metrics import record_agent_result
 from app.services.agent_memory import AgentMemoryService
@@ -46,6 +47,7 @@ class LocalAgentService:
         commodity_service: CommodityService | None = None,
         web_search_service: WebSearchService | None = None,
         monitor: LangSmithMonitor | None = None,
+        tool_policy: ToolPolicy | None = None,
     ) -> None:
         self.graph = LifeAgentGraph(
             llm,
@@ -56,6 +58,7 @@ class LocalAgentService:
             market_service=market_service,
             commodity_service=commodity_service,
             web_search_service=web_search_service,
+            tool_policy=tool_policy,
         )
         self.monitor = monitor
 

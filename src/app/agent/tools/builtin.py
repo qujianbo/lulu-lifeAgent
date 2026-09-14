@@ -2,7 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.agent.tools.base import AgentTool, ToolContext, ToolResult
+from app.agent.tools.base import AgentTool, ToolContext, ToolPolicy, ToolResult
 from app.agent.tools.registry import ToolRegistry
 from app.services.agent_memory import AgentMemoryService
 from app.services.briefing import BriefingService
@@ -24,6 +24,7 @@ COMMODITY_RSS_URLS = [
     "https://oilprice.com/rss/main",
     "https://www.mining.com/feed/",
 ]
+READ_TOOL_POLICY = ToolPolicy(timeout_seconds=10, max_attempts=2, retryable=True)
 
 
 class RawTextArgs(BaseModel):
@@ -106,24 +107,28 @@ def build_tool_registry(
             description="当用户询问今天市场怎么样、大盘行情、A股市场、股市整体表现时使用。",
             args_model=MarketOverviewArgs,
             handler=lambda args, ctx: _market_overview(market, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="market_quote",
             description="查询股票、指数、ETF 的基础行情。用户给出证券名称、代码或简称时使用。",
             args_model=MarketQuoteArgs,
             handler=lambda args, ctx: _market_quote(market, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="market_hotspots",
             description="查询热门行业板块、热门概念板块、强势板块时使用。",
             args_model=MarketHotspotsArgs,
             handler=lambda args, ctx: _market_hotspots(market, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="commodity_quote",
             description="查询黄金、金价、白银、原油、油价等国际大宗商品实时行情。",
             args_model=CommodityQuoteArgs,
             handler=lambda args, ctx: _commodity_quote(commodity, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="todo_create",
@@ -136,6 +141,7 @@ def build_tool_registry(
             description="查询用户当前待办事项、提醒列表时使用。",
             args_model=TodoQueryArgs,
             handler=lambda args, ctx: _todo_query(reminder_service, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="todo_update",
@@ -168,6 +174,7 @@ def build_tool_registry(
             description="查询或统计备忘录、记账、体重、运动、睡眠等记录。",
             args_model=MemoQueryArgs,
             handler=lambda args, ctx: _memo_query(life_record_service, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="memory_save",
@@ -180,6 +187,7 @@ def build_tool_registry(
             description="查询已经记住的长期偏好、个人信息或习惯。",
             args_model=MemoryQueryArgs,
             handler=lambda args, ctx: _memory_query(memory_service, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="memory_delete",
@@ -198,12 +206,14 @@ def build_tool_registry(
             description="查询科技、AI、人工智能、模型、芯片、机器人等相关新闻。",
             args_model=NewsArgs,
             handler=_news_tech_ai,
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="news_commodities",
             description="查询国际大宗商品相关新闻，包括原油、黄金、铜、矿业和能源。",
             args_model=NewsArgs,
             handler=_news_commodities,
+            policy=READ_TOOL_POLICY,
         ),
         AgentTool(
             name="web_search",
@@ -213,6 +223,7 @@ def build_tool_registry(
             ),
             args_model=WebSearchArgs,
             handler=lambda args, ctx: _web_search(web_search, args, ctx),
+            policy=READ_TOOL_POLICY,
         ),
     ]
     return ToolRegistry(tools)

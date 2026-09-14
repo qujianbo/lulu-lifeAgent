@@ -1,0 +1,25 @@
+model_list:
+  - model_name: life-agent-default
+    litellm_params:
+      model: deepseek/deepseek-v4-pro
+      api_key: os.environ/DEEPSEEK_API_KEY
+      api_base: os.environ/DEEPSEEK_BASE_URL
+      rpm: 120
+      tpm: 500000
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 2
+  timeout: 30
+  allowed_fails: 3
+  cooldown_time: 30
+  retry_after: 5
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/LITELLM_DATABASE_URL
+  store_model_in_db: true
+
+litellm_settings:
+  request_timeout: 30
+  set_verbose: false

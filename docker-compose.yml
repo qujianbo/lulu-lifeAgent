@@ -20,6 +20,8 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      litellm:
+        condition: service_healthy
     volumes:
       - ./logs:/app/logs
     logging: *json-logging
@@ -41,6 +43,31 @@ services:
         condition: service_started
     volumes:
       - ./logs:/app/logs
+    logging: *json-logging
+
+  litellm:
+    image: docker.litellm.ai/berriai/litellm:main-stable
+    command: --config /app/config.yaml --port 4000
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      LITELLM_DATABASE_URL: postgresql://life_agent:${POSTGRES_PASSWORD:-life_agent}@postgres:5432/life_agent
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-local-life-agent-change-me}
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./configs/litellm.yaml:/app/config.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     logging: *json-logging
 
   migrate:

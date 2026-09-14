@@ -951,6 +951,8 @@ def build_local_agent_service(
     session: AsyncSession | None,
 ) -> LocalAgentService:
     # Assemble the same Agent dependencies for debug and beta chat entry points.
+    from app.agent.tools.base import ToolPolicy
+
     return LocalAgentService(
         DeepSeekProvider(settings),
         reminder_service=ReminderService(session) if session is not None else None,
@@ -969,6 +971,11 @@ def build_local_agent_service(
             timeout_seconds=settings.web_search_timeout_seconds,
         ),
         monitor=LangSmithMonitor(settings),
+        tool_policy=ToolPolicy(
+            timeout_seconds=settings.tool_timeout_seconds,
+            max_attempts=settings.tool_max_attempts,
+            concurrency_limit=settings.tool_concurrency_limit,
+        ),
     )
 
 

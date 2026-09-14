@@ -9,8 +9,9 @@ from langgraph.graph import END, StateGraph
 from app.agent.planner import ToolCallingPlanner, _merge_metrics
 from app.agent.schemas import ToolCallTrace
 from app.agent.state import AgentState
-from app.agent.tools.base import ToolContext
+from app.agent.tools.base import ToolContext, ToolPolicy
 from app.agent.tools.builtin import build_tool_registry
+from app.agent.tools.governance import ToolGovernance
 from app.services.agent_memory import (
     AgentMemoryService,
     MemoryMessage,
@@ -49,6 +50,7 @@ class LifeAgentGraph:
         market_service: MarketService | None = None,
         commodity_service: CommodityService | None = None,
         web_search_service: WebSearchService | None = None,
+        tool_policy: ToolPolicy | None = None,
     ) -> None:
         self.llm = llm
         self.reminder_service = reminder_service
@@ -67,6 +69,7 @@ class LifeAgentGraph:
             commodity_service=commodity_service,
             web_search_service=web_search_service,
         )
+        self.tool_governance = ToolGovernance(tool_policy)
         self.planner_service = ToolCallingPlanner(llm, self.tool_registry)
         self.graph = self._build_graph()
 
@@ -194,7 +197,9 @@ class LifeAgentGraph:
         tool = self.tool_registry.get(tool_name)
         arguments = planner.get("arguments") or {}
         validated_args = tool.validate_arguments(arguments)
-        result = await tool.handler(validated_args, self._tool_context(state))
+        result = await self.tool_governance.execute(
+            tool, validated_args, self._tool_context(state)
+        )
         latency_ms = int((perf_counter() - started) * 1000)
         trace = ToolCallTrace(
             tool_name=tool_name,

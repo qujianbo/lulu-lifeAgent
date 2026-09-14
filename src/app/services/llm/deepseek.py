@@ -23,12 +23,25 @@ class DeepSeekProviderError(RuntimeError):
 
 class DeepSeekProvider:
     def __init__(self, settings: Settings) -> None:
-        self.api_key = settings.deepseek_api_key
-        self.base_url = settings.deepseek_base_url.rstrip("/")
-        self.model = settings.deepseek_model or "deepseek-chat"
+        self.api_key = (
+            settings.llm_gateway_api_key
+            if settings.llm_gateway_enabled
+            else settings.deepseek_api_key
+        )
+        self.base_url = (
+            settings.llm_gateway_base_url
+            if settings.llm_gateway_enabled
+            else settings.deepseek_base_url
+        ).rstrip("/")
+        self.model = (
+            settings.llm_gateway_model
+            if settings.llm_gateway_enabled
+            else settings.deepseek_model or "deepseek-chat"
+        )
         self.timeout = settings.llm_timeout_seconds
-        self.provider_name = "deepseek"
-        self.max_attempts = settings.llm_max_attempts
+        self.provider_name = "litellm" if settings.llm_gateway_enabled else "deepseek"
+        # LiteLLM owns retries/fallbacks when enabled; avoid multiplying attempts here.
+        self.max_attempts = 1 if settings.llm_gateway_enabled else settings.llm_max_attempts
         self.retry_base_seconds = settings.llm_retry_base_seconds
         self.retry_max_seconds = settings.llm_retry_max_seconds
         self.input_cost_per_million_usd = settings.deepseek_input_cost_per_million_usd
@@ -106,7 +119,7 @@ class DeepSeekProvider:
         return LLMResponse(
             content=str(content or ""),
             model=str(data.get("model") or self.model),
-            provider="deepseek",
+            provider=self.provider_name,
             latency_ms=latency_ms,
             finish_reason=choice.get("finish_reason"),
             input_tokens=input_tokens,
