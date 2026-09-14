@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.agent.planner import PlannerError, ToolCallingPlanner
 from app.agent.schemas import PlannerSchemaError, parse_planner_decision
 from app.agent.tools.builtin import MarketQuoteArgs, build_tool_registry
-from app.services.llm.types import LLMResponse
+from app.services.llm.types import LLMResponse, LLMToolCall
 
 
 def test_parse_planner_decision_validates_action_fields() -> None:
@@ -63,6 +63,17 @@ async def test_planner_rejects_unknown_tool_name() -> None:
         await planner.plan(message="今天市场行情如何", context={})
 
 
+async def test_planner_uses_native_tool_call() -> None:
+    registry = build_tool_registry()
+    planner = ToolCallingPlanner(FakeNativeToolLLM(), registry, max_attempts=1)
+
+    decision = await planner.plan(message="查贵州茅台行情", context={})
+
+    assert decision.action == "call_tool"
+    assert decision.tool_name == "market_quote"
+    assert decision.arguments == {"query": "贵州茅台", "market": "auto"}
+
+
 class FakePlannerLLM:
     def __init__(self, tool_name: str) -> None:
         self.tool_name = tool_name
@@ -84,4 +95,24 @@ class FakePlannerLLM:
             provider="fake",
             latency_ms=1,
             finish_reason="stop",
+        )
+
+
+class FakeNativeToolLLM:
+    async def chat(self, messages, *args, **kwargs) -> LLMResponse:
+        assert kwargs["tool_choice"] == "auto"
+        assert kwargs["tools"]
+        return LLMResponse(
+            content="",
+            model="fake",
+            provider="fake",
+            latency_ms=1,
+            finish_reason="tool_calls",
+            tool_calls=(
+                LLMToolCall(
+                    id="call_123",
+                    name="market_quote",
+                    arguments='{"query":"贵州茅台","market":"auto"}',
+                ),
+            ),
         )

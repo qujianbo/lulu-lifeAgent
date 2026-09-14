@@ -1,3 +1,5 @@
+import json
+
 import httpx
 
 import app.services.llm.deepseek as deepseek_module
@@ -86,3 +88,60 @@ async def test_deepseek_provider_retries_retryable_status(monkeypatch) -> None:
 
     assert response.content == "ok"
     assert calls == 2
+
+
+async def test_deepseek_provider_sends_and_parses_native_tool_calls(monkeypatch) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        assert payload["tool_choice"] == "auto"
+        assert payload["tools"][0]["function"]["name"] == "market_quote"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_123",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "market_quote",
+                                        "arguments": '{"query":"贵州茅台","market":"auto"}',
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+
+    class MockAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(transport=transport)
+
+    monkeypatch.setattr(deepseek_module.httpx, "AsyncClient", MockAsyncClient)
+    provider = DeepSeekProvider(Settings(deepseek_api_key="test-key", _env_file=None))
+
+    response = await provider.chat(
+        [LLMMessage(role="user", content="查贵州茅台")],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "market_quote",
+                    "description": "query quote",
+                    "parameters": {"type": "object"},
+                },
+            }
+        ],
+    )
+
+    assert response.content == ""
+    assert response.tool_calls[0].id == "call_123"
+    assert response.tool_calls[0].name == "market_quote"

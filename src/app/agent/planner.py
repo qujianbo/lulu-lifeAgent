@@ -11,14 +11,9 @@ from app.services.llm.deepseek import DeepSeekProvider
 from app.services.llm.types import LLMMessage
 
 PLANNER_SYSTEM_PROMPT = """你是生活管家 Agent 的工具规划器。
-你的职责是判断用户目标、选择最合适的工具，并生成结构化调用参数；你不直接回答用户。
-
-你必须只输出 JSON，不要 Markdown，不要解释。
-
-可选 action：
-- call_tool：需要调用工具。
-- final_answer：不需要工具即可可靠回答。
-- ask_clarification：缺少关键参数，无法安全默认时才追问。
+你的职责是判断用户目标，并通过 API 提供的原生工具选择最合适的一个工具。
+每次最多调用一个工具；不要自己输出工具调用 JSON。
+如果不需要工具，或已有的工具结果足以回答，只输出简短的决策理由。
 
 通用决策原则：
 1. 优先理解用户意图，不要做机械关键词匹配。
@@ -52,16 +47,6 @@ PLANNER_SYSTEM_PROMPT = """你是生活管家 Agent 的工具规划器。
 - 其他需要外部资料的问题，包括最新资料、百科事实、人物机构、产品服务、
   政策规则、教程对比：调用 web_search。
 
-JSON schema：
-{
-  "action": "call_tool",
-  "tool_name": "market_overview",
-  "arguments": {},
-  "domain": "market",
-  "confidence": 0.0,
-  "reason": "一句简短中文理由",
-  "question": null
-}
 """
 
 logger = logging.getLogger(__name__)
@@ -109,15 +94,16 @@ class ToolCallingPlanner:
                         LLMMessage(role="user", content=prompt),
                     ],
                     temperature=0,
-                    # Reasoning models count hidden reasoning toward this limit. A small
-                    # budget can truncate the JSON before it reaches message.content.
+                    # Reasoning models count hidden reasoning toward this limit, including
+                    # the reasoning performed before emitting a native tool call.
                     max_tokens=4096,
-                    json_mode=True,
+                    tools=self.registry.definitions_for_llm(),
+                    tool_choice="auto",
                 )
                 aggregate_metrics = _merge_metrics(
                     aggregate_metrics, response.metrics()
                 )
-                decision = parse_planner_decision(response.content)
+                decision = self._decision_from_response(response)
                 self._validate_decision(decision)
                 decision.llm_metrics = aggregate_metrics
                 return decision
@@ -134,6 +120,39 @@ class ToolCallingPlanner:
                     },
                 )
         raise PlannerError("planner failed after retries") from last_error
+
+    def _decision_from_response(self, response) -> PlannerDecision:
+        tool_calls = getattr(response, "tool_calls", ())
+        if tool_calls:
+            call = tool_calls[0]
+            try:
+                arguments = json.loads(call.arguments)
+            except json.JSONDecodeError as exc:
+                raise PlannerSchemaError(f"invalid tool arguments json: {exc}") from exc
+            if not isinstance(arguments, dict):
+                raise PlannerSchemaError("tool arguments must be a JSON object")
+            return PlannerDecision(
+                action="call_tool",
+                tool_name=call.name,
+                arguments=arguments,
+                domain=_domain_for_tool(call.name),
+                confidence=1.0,
+                reason="模型原生工具调用",
+            )
+
+        # Compatibility path for alternate/test providers still returning the old
+        # planner JSON contract. DeepSeek native calls take the branch above.
+        try:
+            return parse_planner_decision(response.content)
+        except PlannerSchemaError:
+            if response.content.strip():
+                return PlannerDecision(
+                    action="final_answer",
+                    domain="general",
+                    confidence=1.0,
+                    reason=response.content.strip()[:200],
+                )
+            raise
 
     def _validate_decision(self, decision: PlannerDecision) -> None:
         if decision.action != "call_tool":
@@ -208,3 +227,7 @@ def _merge_metrics(
         "estimated_cost_usd",
     }
     return {key: sum(item.get(key, 0) for item in items) for key in keys}
+
+
+def _domain_for_tool(tool_name: str) -> str:
+    return tool_name.split("_", 1)[0] if tool_name else "unknown"

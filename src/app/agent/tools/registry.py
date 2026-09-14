@@ -27,6 +27,19 @@ class ToolRegistry:
     def descriptions_for_prompt(self) -> list[dict]:
         return [tool.description_for_prompt() for tool in self._tools.values()]
 
+    def definitions_for_llm(self) -> list[dict]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.args_schema,
+                },
+            }
+            for tool in self._tools.values()
+        ]
+
 
 class UnknownToolError(RuntimeError):
     pass

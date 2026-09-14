@@ -11,6 +11,13 @@ class LLMMessage:
 
 
 @dataclass(frozen=True)
+class LLMToolCall:
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
 class LLMResponse:
     content: str
     model: str
@@ -21,6 +28,7 @@ class LLMResponse:
     output_tokens: int = 0
     total_tokens: int = 0
     estimated_cost_usd: float = 0
+    tool_calls: tuple[LLMToolCall, ...] = ()
 
     def metrics(self) -> dict[str, int | float]:
         return {

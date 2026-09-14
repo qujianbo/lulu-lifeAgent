@@ -1,10 +1,11 @@
 import time
+from typing import Any
 
 import httpx
 
 from app.config import Settings
 from app.services.llm.around import around_llm_call
-from app.services.llm.types import LLMMessage, LLMResponse
+from app.services.llm.types import LLMMessage, LLMResponse, LLMToolCall
 
 
 class DeepSeekProviderError(RuntimeError):
@@ -41,6 +42,8 @@ class DeepSeekProvider:
         temperature: float = 0.2,
         max_tokens: int = 1024,
         json_mode: bool = False,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
     ) -> LLMResponse:
         # Keep provider code isolated so later model fallback can be added cleanly.
         if not self.api_key:
@@ -54,6 +57,9 @@ class DeepSeekProvider:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice or "auto"
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(
                 f"{self.base_url}/chat/completions",
@@ -72,7 +78,8 @@ class DeepSeekProvider:
         data = response.json()
         try:
             choice = data["choices"][0]
-            content = choice["message"]["content"]
+            message = choice["message"]
+            content = message.get("content")
         except (KeyError, IndexError, TypeError) as exc:
             raise DeepSeekProviderError("DeepSeek response format is invalid") from exc
 
@@ -86,6 +93,15 @@ class DeepSeekProvider:
             input_tokens * self.input_cost_per_million_usd
             + output_tokens * self.output_cost_per_million_usd
         ) / 1_000_000
+        tool_calls = tuple(
+            LLMToolCall(
+                id=str(item.get("id") or ""),
+                name=str((item.get("function") or {}).get("name") or ""),
+                arguments=str((item.get("function") or {}).get("arguments") or "{}"),
+            )
+            for item in (message.get("tool_calls") or [])
+            if item.get("type") == "function"
+        )
 
         return LLMResponse(
             content=str(content or ""),
@@ -97,6 +113,7 @@ class DeepSeekProvider:
             output_tokens=output_tokens,
             total_tokens=total_tokens,
             estimated_cost_usd=estimated_cost_usd,
+            tool_calls=tool_calls,
         )
 
 
