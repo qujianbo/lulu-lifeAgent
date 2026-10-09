@@ -226,3 +226,33 @@ MVP 启动成本需要单独计入微信公众号认证费用：300 元/年。�
 - Minor/Major 版本升级需要单独评估兼容性，尤其是 PostgreSQL 和 Redis。
 - 数据库镜像升级前必须先备份数据卷。
 - 生产发布时保留上一版镜像和数据库备份，便于回滚。
+
+### Web 聊天流式响应
+
+`/chat` 使用 `POST /api/beta/chat/stream`，请求 JSON 为
+`{"message":"你好","session_id":null}`，通过登录 Cookie 鉴权。
+响应类型为 `text/event-stream`，前端使用 `fetch` 读取 POST 响应流：
+
+- `status`：处理状态，`{"message":"正在思考与处理…"}`。
+- `delta`：最终回答的文本增量，`{"content":"你好"}`。规划和工具参数不推送给前端。
+- `done`：完整的 `LocalChatResponse`，包括 `content`、`session_id`、`trace_id`；会话事务保存成功后才发送。
+- `error`：流内失败，`{"message":"…"}`。收到后停止读取，保留可见的部分回答。
+- 等待生成时每 15 秒发送 SSE 注释心跳。鉴权、请求校验失败仍返回 HTTP 错误。
+
+最终回答通过 DeepSeek/LiteLLM 的模型流直接推送；澄清问题和直接工具回复以单个
+`delta` 返回。原有 `/api/beta/chat` 和本地调试 JSON 接口保留兼容。
+停止生成或断开连接会取消当前生成任务、关闭模型连接，并回滚尚未提交的数据库事务；
+已完成的外部操作不保证撤回。不自动重试聊天请求，也不支持 `Last-Event-ID` 断点续传，
+刷新后以服务端已保存的历史为准。
+
+反向代理须关闭该接口的响应缓冲和缓存，并允许长连接；服务端已设置
+`X-Accel-Buffering: no` 和 `Cache-Control: no-cache, no-transform`。
+代理读取超时应大于 15 秒心跳间隔。部署后可用已登录的 Cookie 配合 `curl -N`
+检查事件是否逐条到达。
+
+相关回归检查：
+
+```bash
+uv run pytest -q tests/test_chat_stream.py tests/test_deepseek_provider.py tests/test_agent_graph.py
+node --test tests/test_chat_ui.cjs
+```

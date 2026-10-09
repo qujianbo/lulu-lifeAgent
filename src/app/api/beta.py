@@ -3,10 +3,12 @@ from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.planner import PlannerError
+from app.api.chat_stream import chat_events
 from app.api.local import (
     LocalChatRequest,
     LocalChatResponse,
@@ -14,7 +16,7 @@ from app.api.local import (
     build_local_agent_service,
 )
 from app.config import Settings, get_settings
-from app.dependencies import get_database_session
+from app.dependencies import get_database_session, get_shared_session_factory
 from app.models import BetaFeedback, BetaUser
 from app.observability import LangSmithMonitor
 from app.repositories import (
@@ -123,6 +125,35 @@ async def beta_chat(
         trace_id=result.trace_id,
         llm_metrics=result.llm_metrics or {},
         end_to_end_latency_ms=result.end_to_end_latency_ms,
+    )
+
+
+@router.post(
+    "/chat/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def beta_chat_stream(
+    payload: BetaChatRequest,
+    beta_user: BetaUser = BETA_USER_DEPENDENCY,
+    settings: Settings = SETTINGS_DEPENDENCY,
+) -> StreamingResponse:
+    factory = get_shared_session_factory(settings.database_url)
+    if factory is None:
+        raise HTTPException(status_code=503, detail="database is not configured")
+
+    async def run() -> dict[str, Any]:
+        # Own the session for the lifetime of the stream, independent of dependency teardown.
+        async with factory() as session:
+            result = await beta_chat(
+                payload=payload, beta_user=beta_user, settings=settings, session=session,
+            )
+            return result.model_dump(mode="json")
+
+    return StreamingResponse(
+        chat_events(run),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 
@@ -310,6 +341,7 @@ async def beta_conversation_messages(
                 "role": item.role,
                 "content": item.content,
                 "created_at": item.created_at.isoformat(),
+                "trace_id": (item.extra_metadata or {}).get("trace_id"),
             }
             for item in items
         ],

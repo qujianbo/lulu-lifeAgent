@@ -20,7 +20,8 @@ from app.services.agent_memory import (
 from app.services.briefing import BriefingService
 from app.services.commodities import CommodityService
 from app.services.life_records import LifeRecordService
-from app.services.llm.deepseek import DeepSeekProvider
+from app.services.llm.deepseek import DeepSeekProvider, DeepSeekProviderError
+from app.services.llm.streaming import text_sink
 from app.services.llm.types import LLMMessage
 from app.services.markets import MarketService
 from app.services.reminders.service import ReminderService
@@ -263,15 +264,19 @@ class LifeAgentGraph:
                 ),
             )
 
-        response = await self.llm.chat(
+        compose = self.llm.chat_stream if text_sink.get() is not None else self.llm.chat
+        response = await compose(
             [
                 LLMMessage(role="system", content=SYSTEM_PROMPT),
                 *_conversation_messages(state),
                 LLMMessage(role="user", content=_build_user_prompt(state)),
             ],
             temperature=0.2,
-            max_tokens=512,
+            # Reasoning tokens share this budget with the visible answer.
+            max_tokens=4096,
         )
+        if not response.content.strip() or response.finish_reason == "length":
+            raise DeepSeekProviderError("Model did not produce a complete answer")
         return await self._with_memory_write(
             state,
             AgentState(

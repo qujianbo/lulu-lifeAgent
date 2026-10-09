@@ -1,3 +1,4 @@
+import json
 import time
 from typing import Any
 
@@ -5,6 +6,7 @@ import httpx
 
 from app.config import Settings
 from app.services.llm.around import around_llm_call
+from app.services.llm.streaming import text_sink
 from app.services.llm.types import LLMMessage, LLMResponse, LLMToolCall
 
 
@@ -127,6 +129,100 @@ class DeepSeekProvider:
             total_tokens=total_tokens,
             estimated_cost_usd=estimated_cost_usd,
             tool_calls=tool_calls,
+        )
+
+
+    @around_llm_call
+    async def chat_stream(
+        self,
+        messages: list[LLMMessage],
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 1024,
+    ) -> LLMResponse:
+        """Stream final-answer deltas and retain the complete response for persistence."""
+        if not self.api_key:
+            raise DeepSeekProviderError("DeepSeek API key is not configured")
+        started = time.perf_counter()
+        sink = text_sink.get()
+        parts: list[str] = []
+        usage: dict[str, Any] = {}
+        model = self.model
+        finish_reason = None
+        completed = False
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={
+                        "model": self.model,
+                        "messages": [{"role": m.role, "content": m.content} for m in messages],
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "stream": True,
+                        "stream_options": {"include_usage": True},
+                    },
+                ) as response:
+                    if not response.is_success:
+                        raise DeepSeekProviderError(
+                            f"DeepSeek request failed with status {response.status_code}",
+                            status_code=response.status_code,
+                            retryable=response.status_code in {408, 409, 429}
+                            or response.status_code >= 500,
+                        )
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            completed = True
+                            break
+                        if not raw:
+                            continue
+                        data = json.loads(raw)
+                        if data.get("error"):
+                            raise DeepSeekProviderError("Model stream returned an error")
+                        model = data.get("model") or model
+                        usage = data.get("usage") or usage
+                        for choice in data.get("choices") or []:
+                            if choice.get("index", 0) != 0:
+                                continue
+                            delta = (choice.get("delta") or {}).get("content")
+                            finish_reason = choice.get("finish_reason") or finish_reason
+                            if delta:
+                                parts.append(delta)
+                                if sink is not None:
+                                    await sink(delta)
+                    if not completed:
+                        raise DeepSeekProviderError("Model stream ended before completion")
+                    if finish_reason == "length":
+                        raise DeepSeekProviderError("Model answer exceeded token budget")
+                    if not "".join(parts).strip():
+                        raise DeepSeekProviderError("Model returned an empty answer")
+        except Exception as exc:
+            # Retrying after visible output would duplicate text and possibly side effects.
+            if parts:
+                raise DeepSeekProviderError("Model stream interrupted", retryable=False) from exc
+            raise
+        input_tokens = _non_negative_int(usage.get("prompt_tokens"))
+        output_tokens = _non_negative_int(usage.get("completion_tokens"))
+        return LLMResponse(
+            content="".join(parts),
+            model=model,
+            provider=self.provider_name,
+            latency_ms=round((time.perf_counter() - started) * 1000),
+            finish_reason=finish_reason,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=(
+                _non_negative_int(usage.get("total_tokens")) or input_tokens + output_tokens
+            ),
+            estimated_cost_usd=(
+                input_tokens * self.input_cost_per_million_usd
+                + output_tokens * self.output_cost_per_million_usd
+            ) / 1_000_000,
         )
 
 

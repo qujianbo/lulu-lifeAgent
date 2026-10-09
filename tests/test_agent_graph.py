@@ -638,3 +638,60 @@ async def test_agent_graph_handles_empty_message_locally() -> None:
     assert result["intent"] == "unknown"
     assert result["provider"] == "local"
     assert "有效内容" in result["final_response"]
+
+
+async def test_streaming_graph_only_publishes_final_answer():
+    from app.services.llm.streaming import text_sink
+
+    class StreamingLLM(FakeLLM):
+        async def chat_stream(self, messages, **kwargs):
+            assert "工具规划器" not in messages[0].content
+            await text_sink.get()("最终")
+            await text_sink.get()("回答")
+            return LLMResponse(
+                content="最终回答", model="fake", provider="fake", latency_ms=1,
+            )
+
+    deltas = []
+
+    async def capture(delta):
+        deltas.append(delta)
+
+    token = text_sink.set(capture)
+    try:
+        result = await LifeAgentGraph(StreamingLLM()).ainvoke({"raw_message": "你好"})
+    finally:
+        text_sink.reset(token)
+    assert result["final_response"] == "最终回答"
+    assert deltas == ["最终", "回答"]
+
+
+async def test_final_answer_budget_covers_reasoning_before_visible_text():
+    from app.services.llm.streaming import text_sink
+
+    class ReasoningLLM(FakeLLM):
+        async def chat_stream(self, messages, **kwargs):
+            # Production exhausted 512 tokens before producing any answer content.
+            exhausted = kwargs['max_tokens'] <= 512
+            content = '' if exhausted else '可以乘船游湖，也可以沿湖步行。'
+            if content:
+                await text_sink.get()(content)
+            return LLMResponse(
+                content=content, model='fake', provider='fake', latency_ms=1,
+                finish_reason='length' if exhausted else 'stop',
+            )
+
+    deltas = []
+
+    async def capture(delta):
+        deltas.append(delta)
+
+    token = text_sink.set(capture)
+    try:
+        result = await LifeAgentGraph(ReasoningLLM()).ainvoke(
+            {'raw_message': '雁栖湖有哪些值得游玩的项目'},
+        )
+    finally:
+        text_sink.reset(token)
+    assert result['final_response'].strip()
+    assert ''.join(deltas) == result['final_response']
