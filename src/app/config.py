@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     llm_max_attempts: int = Field(default=3, ge=1, le=10)
     llm_retry_base_seconds: float = Field(default=0.5, ge=0)
     llm_retry_max_seconds: float = Field(default=8.0, ge=0)
+    skills_enabled: bool = False
+    skills_directories: str = "skills"
+    skills_max_loaded: int = Field(default=3, ge=1, le=20)
+    skills_character_budget: int = Field(default=12000, ge=1, le=100000)
     tool_timeout_seconds: float = Field(default=10, gt=0)
     tool_max_attempts: int = Field(default=2, ge=1, le=5)
     tool_concurrency_limit: int = Field(default=10, ge=1)

@@ -70,6 +70,8 @@ idna==3.18
     #   anyio
     #   httpx
     #   requests
+jieba==0.42.1
+    # via life-agent
 jiter==0.16.0
     # via openai
 jsonpatch==1.33
@@ -168,6 +170,7 @@ pywin32==312 ; sys_platform == 'win32'
 pyyaml==6.0.3
     # via
     #   langchain-core
+    #   life-agent
     #   uvicorn
 qdrant-client==1.18.0
     # via

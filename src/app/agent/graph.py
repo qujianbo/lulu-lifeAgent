@@ -1,5 +1,7 @@
+import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -8,10 +10,12 @@ from langgraph.graph import END, StateGraph
 
 from app.agent.planner import ToolCallingPlanner, _merge_metrics
 from app.agent.schemas import ToolCallTrace
+from app.agent.skills import SkillCatalog, skill_prompt
 from app.agent.state import AgentState
 from app.agent.tools.base import ToolContext, ToolPolicy
 from app.agent.tools.builtin import build_tool_registry
 from app.agent.tools.governance import ToolGovernance
+from app.config import get_settings
 from app.services.agent_memory import (
     AgentMemoryService,
     MemoryMessage,
@@ -53,6 +57,14 @@ class LifeAgentGraph:
         web_search_service: WebSearchService | None = None,
         tool_policy: ToolPolicy | None = None,
     ) -> None:
+        settings = get_settings()
+        self.skill_catalog = (
+            SkillCatalog(
+                [Path(p.strip()) for p in settings.skills_directories.split(",") if p.strip()],
+                max_skills=settings.skills_max_loaded,
+                character_budget=settings.skills_character_budget,
+            ) if settings.skills_enabled else None
+        )
         self.llm = llm
         self.reminder_service = reminder_service
         self.memory_service = memory_service
@@ -136,6 +148,11 @@ class LifeAgentGraph:
                 "count": len(memories.items),
                 "error_message": memories.error_message,
             }
+        context["skills"] = (
+            await asyncio.to_thread(
+                self.skill_catalog.select, state.get("sanitized_message", "")
+            ) if self.skill_catalog else []
+        )
         return AgentState(context=context)
 
     async def planner(self, state: AgentState) -> AgentState:
@@ -267,7 +284,10 @@ class LifeAgentGraph:
         compose = self.llm.chat_stream if text_sink.get() is not None else self.llm.chat
         response = await compose(
             [
-                LLMMessage(role="system", content=SYSTEM_PROMPT),
+                LLMMessage(
+                    role="system",
+                    content=SYSTEM_PROMPT + skill_prompt(state.get("context") or {}),
+                ),
                 *_conversation_messages(state),
                 LLMMessage(role="user", content=_build_user_prompt(state)),
             ],

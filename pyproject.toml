@@ -5,6 +5,7 @@ description = "WeChat-based life assistant agent backend."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "jieba>=0.42.1",
     "alembic>=1.13.2",
     "asyncpg>=0.29.0",
     "fastapi>=0.115.0",
@@ -15,6 +16,7 @@ dependencies = [
     "loguru>=0.7.3",
     "mem0ai>=2.0.12",
     "prometheus-client>=0.21.0",
+    "pyyaml>=6.0.2",
     "pydantic>=2.8.2",
     "pydantic-settings>=2.4.0",
     "qdrant-client>=1.12.0",

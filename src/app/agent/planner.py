@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.agent.schemas import PlannerDecision, PlannerSchemaError, parse_planner_decision
+from app.agent.skills import skill_prompt
 from app.agent.tools.base import ToolArgumentError
 from app.agent.tools.registry import ToolRegistry, UnknownToolError
 from app.services.llm.deepseek import DeepSeekProvider
@@ -90,7 +91,10 @@ class ToolCallingPlanner:
             try:
                 response = await self.llm.chat(
                     [
-                        LLMMessage(role="system", content=PLANNER_SYSTEM_PROMPT),
+                        LLMMessage(
+                            role="system",
+                            content=PLANNER_SYSTEM_PROMPT + skill_prompt(context),
+                        ),
                         LLMMessage(role="user", content=prompt),
                     ],
                     temperature=0,

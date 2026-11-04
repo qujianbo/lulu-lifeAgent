@@ -256,3 +256,20 @@ MVP 启动成本需要单独计入微信公众号认证费用：300 元/年。�
 uv run pytest -q tests/test_chat_stream.py tests/test_deepseek_provider.py tests/test_agent_graph.py
 node --test tests/test_chat_ui.cjs
 ```
+
+## 按需加载 Skills
+
+设置 `SKILLS_ENABLED=true`，将技能放在 `skills/<name>/SKILL.md`，或用
+`SKILLS_DIRECTORIES` 指定多个逗号分隔的目录（相对路径基于进程工作目录）。
+文件以 YAML frontmatter 开始，包含 `name` 和 `description`，正文为 Markdown 指令。
+`description` 应写明适用任务与关键词，支持 YAML 多行描述。
+
+启动时只读取元数据并建立倒排索引；每轮按当前用户消息匹配名称与描述，
+仅将选中技能正文提供给规划器和回答模型。中文使用 jieba 搜索引擎模式分词，英文保留完整单词及技能名；
+这不是语义检索，可通过描述补充同义词，或使用 `$name` 显式优先选择技能。
+没有匹配时不加载。默认最多 3 个、正文总计 12000 字符，可分别用
+`SKILLS_MAX_LOADED` 和 `SKILLS_CHARACTER_BUDGET` 调整。
+超过剩余预算的技能跳过，不截断指令。技能不会新增可调用工具或权限。
+
+元数据索引在重启后更新，正文每次按需读取。重复名称优先使用前面的目录，
+无效文件跳过并记录日志；引用文件与脚本不会自动加载或执行。
