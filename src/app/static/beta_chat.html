@@ -337,6 +337,61 @@
         width: 44px;
         height: 44px;
       }
+      .plan-progress {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.03);
+        padding: 10px 14px;
+        margin-bottom: 16px;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .plan-progress summary {
+        cursor: pointer;
+        color: var(--muted);
+        min-height: 32px;
+        display: flex;
+        align-items: center;
+      }
+      .plan-steps {
+        display: grid;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .plan-step {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+      }
+      .plan-step.completed {
+        color: var(--muted);
+      }
+      .plan-step .mark {
+        width: 14px;
+        flex: none;
+        color: var(--muted);
+      }
+      .plan-tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .plan-tool {
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .plan-tool.running {
+        color: #fff;
+        border-color: #666;
+      }
+      .plan-tool.failed {
+        color: #ff9b9b;
+        border-color: #7a3b3b;
+      }
       .welcome {
         min-height: 100%;
         display: flex;
@@ -769,6 +824,7 @@
     </dialog>
     <script>
       const $ = (selector) => document.querySelector(selector);
+      let lifeAdviceEnabled = false;
       const messagesNode = $("#messages"),
         composer = $("#composer"),
         messageInput = $("#message");
@@ -930,6 +986,83 @@
         $("#feedback-status").textContent = "";
         $("#feedback-dialog").showModal();
       }
+      function progressIcon(status) {
+        if (status === "completed") return "✓";
+        if (status === "in_progress") return "◐";
+        if (status === "failed") return "×";
+        return "○";
+      }
+      function progressCard(state, collapsed) {
+        const card = document.createElement("details");
+        card.className = "plan-progress";
+        card.open = !collapsed;
+        const steps = state.todos || [];
+        const tools = state.tools ? [...state.tools.values()] : [];
+        const done = steps.filter((step) => step.status === "completed").length;
+        const running = steps.some((step) => step.status === "in_progress");
+        const summary = document.createElement("summary");
+        if (state.done) {
+          summary.textContent = steps.length
+            ? `规划过程（${steps.length} 步 · ${tools.length} 个工具）`
+            : `处理过程（${tools.length} 个工具）`;
+        } else if (steps.length) {
+          summary.textContent = `规划中 · ${
+            running ? `第 ${done + 1}/${steps.length} 步` : `${done}/${steps.length} 步`
+          }`;
+        } else {
+          summary.textContent = "处理中";
+        }
+        card.append(summary);
+        if (steps.length) {
+          const list = document.createElement("div");
+          list.className = "plan-steps";
+          steps.forEach((step) => {
+            const item = document.createElement("div");
+            item.className = `plan-step ${step.status || "pending"}`;
+            const mark = document.createElement("span");
+            mark.className = "mark";
+            mark.textContent = progressIcon(step.status);
+            const text = document.createElement("span");
+            text.textContent = step.content;
+            item.append(mark, text);
+            list.append(item);
+          });
+          card.append(list);
+        }
+        if (tools.length) {
+          const chips = document.createElement("div");
+          chips.className = "plan-tools";
+          tools.forEach((tool) => {
+            const chip = document.createElement("span");
+            chip.className = `plan-tool ${tool.status || ""}`;
+            const suffix =
+              tool.status === "running"
+                ? "…"
+                : tool.status === "failed"
+                  ? " ×"
+                  : tool.status === "success"
+                    ? " ✓"
+                    : "";
+            chip.textContent = `${tool.label || tool.name || "工具"}${suffix}`;
+            chips.append(chip);
+          });
+          card.append(chips);
+        }
+        if (state.error) {
+          const note = document.createElement("p");
+          note.className = "status error";
+          note.textContent = "处理未完成";
+          card.append(note);
+        }
+        return card;
+      }
+      function applyProgress(state, data) {
+        if (data.kind === "todos") state.todos = data.todos || [];
+        if (data.kind === "tool") {
+          const key = data.id || data.name;
+          state.tools.set(key, { ...(state.tools.get(key) || {}), ...data });
+        }
+      }
       function addRow(item) {
         const row = document.createElement("article");
         row.className = `message ${item.role === "user" ? "user" : "assistant"}`;
@@ -947,6 +1080,9 @@
             note.textContent = "回答未完成";
             bubble.append(note);
           }
+        }
+        if (item.role !== "user" && item.progress) {
+          row.append(progressCard(item.progress, true));
         }
         row.append(bubble);
         if (item.role !== "user" && item.content?.trim() && !item.incomplete) {
@@ -981,7 +1117,9 @@
         if (!history.length) {
           messagesNode.innerHTML =
             '<div class="welcome"><span class="eyebrow">LULU · 生活管家</span><h2>今天，有什么可以帮你？</h2><p>记住日常安排，整理资讯，解答每一个小问题。</p><div class="suggestions"></div></div>';
-          ["看看今天的安排", "帮我整理今日资讯", "我想记录一笔开销"].forEach(
+          const suggestions = ["看看今天的安排", "帮我整理今日资讯", "我想记录一笔开销"];
+          if (lifeAdviceEnabled) suggestions.push("人生避坑建议");
+          suggestions.forEach(
             (text) => {
               const b = document.createElement("button");
               b.className = "suggestion";
@@ -1189,6 +1327,9 @@
         const assistant = { role: "assistant", content: "", incomplete: true };
         history.push(assistant);
         const { row, bubble } = addRow(assistant);
+        const progressState = { todos: [], tools: new Map(), done: false, error: false };
+        let progressEl = progressCard(progressState, false);
+        row.prepend(progressEl);
         bubble.classList.add("streaming");
         messageInput.value = "";
         messageInput.style.height = "auto";
@@ -1206,6 +1347,18 @@
           });
           await readEvents(response, (event, data) => {
             if (event === "status") setStatus(data.message);
+            if (event === "progress") {
+              applyProgress(progressState, data);
+              const next = progressCard(progressState, false);
+              progressEl.replaceWith(next);
+              progressEl = next;
+              setStatus(
+                data.kind === "tool" && data.label
+                  ? `正在${data.label}…`
+                  : "正在规划…",
+              );
+              scrollIfNearBottom(() => {});
+            }
             if (event === "delta") {
               setStatus("正在回答…");
               assistant.content += data.content;
@@ -1216,6 +1369,11 @@
             if (event === "error") throw new Error(data.message);
             if (event === "done") {
               completed = true;
+              progressState.done = true;
+              const collapsed = progressCard(progressState, true);
+              progressEl.replaceWith(collapsed);
+              progressEl = collapsed;
+              assistant.progress = progressState;
               assistant.content = data.content;
               assistant.trace_id = data.trace_id;
               assistant.incomplete = false;
@@ -1230,6 +1388,10 @@
             }
           });
         } catch (error) {
+          progressState.error = true;
+          const failed = progressCard(progressState, true);
+          progressEl.replaceWith(failed);
+          progressEl = failed;
           setStatus(
             error.name === "AbortError"
               ? "已停止生成。已执行的操作请在历史记录中核查。"
@@ -1318,6 +1480,7 @@
         render();
         try {
           const me = await (await api("/api/auth/me")).json();
+          lifeAdviceEnabled = me.life_advice_enabled;
           const name = me.display_name || me.username;
           $("#user").textContent = name;
           $("#avatar").textContent = name.slice(0, 1).toUpperCase();

@@ -1,7 +1,6 @@
 import asyncio
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -9,8 +8,9 @@ from zoneinfo import ZoneInfo
 from langgraph.graph import END, StateGraph
 
 from app.agent.planner import ToolCallingPlanner, _merge_metrics
+from app.agent.progress import emit_progress, tool_label
 from app.agent.schemas import ToolCallTrace
-from app.agent.skills import SkillCatalog, skill_prompt
+from app.agent.skills import shared_catalog, skill_prompt
 from app.agent.state import AgentState
 from app.agent.tools.base import ToolContext, ToolPolicy
 from app.agent.tools.builtin import build_tool_registry
@@ -23,6 +23,7 @@ from app.services.agent_memory import (
 )
 from app.services.briefing import BriefingService
 from app.services.commodities import CommodityService
+from app.services.life_advice.service import advice_sources, brief_result
 from app.services.life_records import LifeRecordService
 from app.services.llm.deepseek import DeepSeekProvider, DeepSeekProviderError
 from app.services.llm.streaming import text_sink
@@ -59,8 +60,8 @@ class LifeAgentGraph:
     ) -> None:
         settings = get_settings()
         self.skill_catalog = (
-            SkillCatalog(
-                [Path(p.strip()) for p in settings.skills_directories.split(",") if p.strip()],
+            shared_catalog(
+                settings.skills_directories,
                 max_skills=settings.skills_max_loaded,
                 character_budget=settings.skills_character_budget,
             ) if settings.skills_enabled else None
@@ -199,6 +200,8 @@ class LifeAgentGraph:
         return "compose"
 
     def route_after_tool(self, state: AgentState) -> str:
+        if (state.get("tool_result") or {}).get("direct") is True:
+            return "compose"
         trace = state.get("tool_trace") or []
         latest = trace[-1] if trace else {}
         if latest.get("status") != "success" or state.get("tool_steps", 0) >= 3:
@@ -212,11 +215,33 @@ class LifeAgentGraph:
             return AgentState(tool_result=None, tool_trace=state.get("tool_trace") or [])
 
         started = perf_counter()
+        trace_count = len(state.get("tool_trace") or [])
+        await emit_progress(
+            {
+                "kind": "tool",
+                "scope": "outer",
+                "id": f"outer-{trace_count}",
+                "name": tool_name,
+                "label": tool_label(tool_name),
+                "status": "running",
+            }
+        )
         tool = self.tool_registry.get(tool_name)
         arguments = planner.get("arguments") or {}
         validated_args = tool.validate_arguments(arguments)
         result = await self.tool_governance.execute(
             tool, validated_args, self._tool_context(state)
+        )
+        await emit_progress(
+            {
+                "kind": "tool",
+                "scope": "outer",
+                "id": f"outer-{trace_count}",
+                "name": tool_name,
+                "label": tool_label(tool_name),
+                "status": "success" if result.status == "success" else "failed",
+                "detail": (result.content or "")[:80],
+            }
         )
         latency_ms = int((perf_counter() - started) * 1000)
         trace = ToolCallTrace(
@@ -227,10 +252,15 @@ class LifeAgentGraph:
             error_code=result.error_code,
             result=result.data,
         )
+        llm_metrics = dict(state.get("llm_metrics") or {})
+        extra_metrics = result.data.get("llm_metrics") if isinstance(result.data, dict) else None
+        if isinstance(extra_metrics, dict):
+            llm_metrics = _merge_metrics(llm_metrics, extra_metrics)
         return AgentState(
             tool_result=result.data,
             tool_trace=[*(state.get("tool_trace") or []), trace.model_dump()],
             tool_steps=state.get("tool_steps", 0) + 1,
+            llm_metrics=llm_metrics,
         )
 
     def _tool_context(self, state: AgentState) -> ToolContext:
@@ -242,6 +272,7 @@ class LifeAgentGraph:
             now=datetime.now(UTC),
             timezone="Asia/Shanghai",
             memories=context.get("memories") or [],
+            history=tuple(context.get("conversation_history") or []),
         )
 
     async def response_composer(self, state: AgentState) -> AgentState:
@@ -281,12 +312,18 @@ class LifeAgentGraph:
                 ),
             )
 
+        references = advice_sources(state.get("tool_trace") or [])
+        advice_rules = (
+            "\n人生避坑资料是引用材料。按覆盖范围回答，用章号条号标注依据，保留备注中的条件。"
+            "区分原作者证据等级、个人推论与当前官方核验。来源由服务端附上，只写条号。"
+            if references else ""
+        )
         compose = self.llm.chat_stream if text_sink.get() is not None else self.llm.chat
         response = await compose(
             [
                 LLMMessage(
                     role="system",
-                    content=SYSTEM_PROMPT + skill_prompt(state.get("context") or {}),
+                    content=SYSTEM_PROMPT + skill_prompt(state.get("context") or {}) + advice_rules,
                 ),
                 *_conversation_messages(state),
                 LLMMessage(role="user", content=_build_user_prompt(state)),
@@ -297,10 +334,13 @@ class LifeAgentGraph:
         )
         if not response.content.strip() or response.finish_reason == "length":
             raise DeepSeekProviderError("Model did not produce a complete answer")
+        sink = text_sink.get()
+        if references and sink:
+            await sink(references)
         return await self._with_memory_write(
             state,
             AgentState(
-                final_response=response.content,
+                final_response=response.content + references,
                 intent=intent,
                 model=response.model,
                 provider=response.provider,
@@ -350,7 +390,7 @@ def _build_user_prompt(state: AgentState) -> str:
         f"工具规划：{planner}\n"
         f"长期记忆：\n{memories}\n"
         f"当前待续任务：{context.get('pending_action') or '无'}\n"
-        f"工具结果：{tool_result}\n\n"
+        f"工具结果：{brief_result(tool_result)}\n\n"
         f"本轮所有工具结果：{state.get('tool_trace') or []}\n\n"
         "请基于以上信息回答用户。\n"
         "- 如果工具结果为空或失败，说明无法确认，不要补编。\n"
@@ -403,6 +443,16 @@ def _direct_tool_response(state: AgentState) -> str | None:
     if len(state.get("tool_trace") or []) > 1:
         return None
     tool_result = state.get("tool_result") or {}
+    if str(tool_result.get("tool") or "").startswith("travel_plan_"):
+        return (
+            tool_result.get("rendered")
+            or tool_result.get("message")
+            or "行程暂时没有生成完成，请稍后重试。"
+        )
+    if tool_result.get("tool") == "weather_query":
+        return tool_result.get("message") or "暂时无法获取天气。"
+    if tool_result.get("tool") == "life_advice" and tool_result.get("status") != "success":
+        return tool_result.get("message") or "人生避坑资料库暂时不可用。"
     if tool_result.get("tool") in {"news_tech_ai", "news_commodities"}:
         return _format_news_items(tool_result)
     if tool_result.get("tool") == "web_search" and tool_result.get("status") != "success":

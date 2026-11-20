@@ -913,6 +913,15 @@ def _related_entities(tool_result: dict[str, Any] | None) -> list[dict[str, Any]
     if not tool_result:
         return []
     entities: list[dict[str, Any]] = []
+    if tool_result.get("tool") == "life_advice":
+        return [
+            {"type": "life_advice", "chapter": item["chapter"], "item": item.get("item"),
+             "title": item.get("title", item["id"]), "version": tool_result["source_version"]}
+            for item in tool_result.get("evidence", []) if "chapter" in item
+        ]
+    if str(tool_result.get("tool") or "").startswith("travel_plan_"):
+        if tool_result.get("plan_id"):
+            entities.append({"type": "travel_plan", "plan_id": tool_result["plan_id"]})
     if tool_result.get("tool") == "todo_create" and tool_result.get("reminder_id"):
         entities.append({"type": "reminder", "id": tool_result["reminder_id"]})
     reminder = tool_result.get("reminder")

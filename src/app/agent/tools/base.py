@@ -16,6 +16,7 @@ class ToolContext:
     now: datetime
     timezone: str
     memories: list[dict[str, Any]]
+    history: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)

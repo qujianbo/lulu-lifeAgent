@@ -25,6 +25,7 @@ class LoginRequest(BaseModel):
 
 
 class MeResponse(BaseModel):
+    life_advice_enabled: bool
     id: int
     user_id: int
     username: str
@@ -376,6 +377,7 @@ def _cookie_secure(settings: Settings, request: Request) -> bool:
 
 def _me_response(user: BetaUser) -> MeResponse:
     return MeResponse(
+        life_advice_enabled=get_settings().life_advice_enabled,
         id=user.id,
         user_id=user.user_id,
         username=user.username,

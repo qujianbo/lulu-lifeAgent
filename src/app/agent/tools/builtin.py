@@ -1,17 +1,26 @@
+import asyncio
+import sqlite3
+from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from pydantic import BaseModel, Field
 
 from app.agent.tools.base import AgentTool, ToolContext, ToolPolicy, ToolResult
 from app.agent.tools.registry import ToolRegistry
+from app.agent.tools.travel import build_travel_tools as build_travel_agent_tools
+from app.config import get_settings
 from app.services.agent_memory import AgentMemoryService
 from app.services.briefing import BriefingService
 from app.services.briefing.rss import fetch_rss_articles
 from app.services.commodities import CommodityService
+from app.services.life_advice.index import DEFAULT_INDEX
+from app.services.life_advice.service import AdviceQuery, LifeAdviceService
 from app.services.life_records import LifeRecordService
 from app.services.life_records.service import infer_record_type_for_query
 from app.services.markets import MarketService
 from app.services.reminders.service import ReminderService
+from app.services.weather.service import WeatherQuery, query_weather
 from app.services.web_search import WebSearchService
 
 MarketName = Literal["A股", "港股", "美股", "auto"]
@@ -102,6 +111,12 @@ def build_tool_registry(
     commodity = commodity_service or CommodityService()
     web_search = web_search_service or WebSearchService()
     tools = [
+        AgentTool(
+            name="weather_query",
+            description="查询中央气象台国内站点最新实况或未来7天内指定日期的昼夜预报。",
+            args_model=WeatherQuery,
+            handler=_weather_query,
+        ),
         AgentTool(
             name="market_overview",
             description="当用户询问今天市场怎么样、大盘行情、A股市场、股市整体表现时使用。",
@@ -226,7 +241,43 @@ def build_tool_registry(
             policy=READ_TOOL_POLICY,
         ),
     ]
+    settings = get_settings()
+    if settings.life_advice_enabled:
+        path = Path(settings.life_advice_index_path or DEFAULT_INDEX)
+        service = LifeAdviceService(
+            path, settings.life_advice_top_k, settings.life_advice_context_chars
+        )
+        tools.append(AgentTool(
+            name="life_advice",
+            description=(
+                "人生避坑建议。按《高性价比人生指南》答疑、总结生活决策主题。"
+                "目录或全书概览用 overview；整章总结用 summary 加章号；具体问题用 qa。"
+                "追问上次条目时提供章号、条号和资料版本。"
+            ),
+            args_model=AdviceQuery,
+            handler=lambda args, ctx: _life_advice(service, args),
+        ))
+    if settings.travel_enabled:
+        tools.extend(build_travel_agent_tools(settings))
     return ToolRegistry(tools)
+
+
+async def _weather_query(args: WeatherQuery, ctx: ToolContext) -> ToolResult:
+    async with httpx.AsyncClient(timeout=4) as client:
+        data = await query_weather(args, ctx.now, client)
+    data["tool"] = "weather_query"
+    return ToolResult(
+        "weather_query", data["status"], data["message"], data, data.get("error_code")
+    )
+
+
+async def _life_advice(service: LifeAdviceService, args: AdviceQuery) -> ToolResult:
+    try:
+        data = await asyncio.to_thread(service.query, args)
+    except (sqlite3.Error, OSError):
+        data = {"status": "failed", "message": "人生避坑资料库暂时不可用。"}
+    data["tool"] = "life_advice"
+    return ToolResult("life_advice", data["status"], data.get("message", "已检索资料"), data)
 
 
 async def _market_overview(

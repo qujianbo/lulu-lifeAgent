@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 
-from app.config import Settings
+from app.config import DEFAULT_DEEPSEEK_MODEL, Settings
 from app.services.llm.around import around_llm_call
 from app.services.llm.streaming import text_sink
 from app.services.llm.types import LLMMessage, LLMResponse, LLMToolCall
@@ -38,7 +38,7 @@ class DeepSeekProvider:
         self.model = (
             settings.llm_gateway_model
             if settings.llm_gateway_enabled
-            else settings.deepseek_model or "deepseek-chat"
+            else settings.deepseek_model or DEFAULT_DEEPSEEK_MODEL
         )
         self.timeout = settings.llm_timeout_seconds
         self.provider_name = "litellm" if settings.llm_gateway_enabled else "deepseek"

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
+from app.agent.progress import progress_sink
 from app.services.llm.streaming import text_sink
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ def encode_event(event: str, data: dict[str, Any]) -> str:
 async def chat_events(
     run: Callable[[], Awaitable[dict[str, Any]]], *, heartbeat_seconds: float = 15,
 ) -> AsyncIterator[str]:
-    queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=64)
+    queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=256)
     emitted = False
 
     async def publish(content: str) -> None:
@@ -27,8 +28,12 @@ async def chat_events(
         emitted = True
         await queue.put(("delta", {"content": content}))
 
+    async def publish_progress(payload: dict[str, Any]) -> None:
+        await queue.put(("progress", payload))
+
     async def produce() -> None:
         token = text_sink.set(publish)
+        progress_token = progress_sink.set(publish_progress)
         try:
             result = await run()
             if not str(result.get("content") or "").strip():
@@ -41,6 +46,7 @@ async def chat_events(
             await queue.put(("error", {"message": "回答未完成，请检查会话记录后重试。"}))
         finally:
             text_sink.reset(token)
+            progress_sink.reset(progress_token)
 
     task = asyncio.create_task(produce())
     try:

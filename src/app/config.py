@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import Field, HttpUrl, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -30,11 +32,23 @@ class Settings(BaseSettings):
     llm_gateway_model: str = "life-agent-default"
     deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
-    deepseek_model: str | None = None
+    deepseek_model: str | None = DEFAULT_DEEPSEEK_MODEL
     llm_timeout_seconds: int = 30
     llm_max_attempts: int = Field(default=3, ge=1, le=10)
     llm_retry_base_seconds: float = Field(default=0.5, ge=0)
     llm_retry_max_seconds: float = Field(default=8.0, ge=0)
+    life_advice_enabled: bool = True
+    life_advice_index_path: str | None = None
+    life_advice_top_k: int = Field(default=5, ge=1, le=10)
+    life_advice_context_chars: int = Field(default=8000, ge=500, le=32000)
+    travel_enabled: bool = True
+    travel_model: str | None = None
+    travel_max_days: int = Field(default=7, ge=1, le=10)
+    travel_llm_max_tokens: int = Field(default=6000, ge=1024, le=16000)
+    travel_max_plan_chars: int = Field(default=4000, ge=1000, le=12000)
+    travel_max_model_calls: int = Field(default=8, ge=3, le=16)
+    travel_web_search_enabled: bool = False
+    travel_agent_timeout_seconds: int = Field(default=120, ge=30, le=300)
     skills_enabled: bool = False
     skills_directories: str = "skills"
     skills_max_loaded: int = Field(default=3, ge=1, le=20)
@@ -87,7 +101,7 @@ class Settings(BaseSettings):
     langsmith_judge_sample_rate: float = Field(default=0.1, ge=0, le=1)
 
     mem0_llm_provider: str = "deepseek"
-    mem0_llm_model: str = "deepseek-chat"
+    mem0_llm_model: str = DEFAULT_DEEPSEEK_MODEL
     mem0_llm_base_url: str = "https://api.deepseek.com"
     mem0_llm_api_key: str | None = Field(default=None, repr=False)
     mem0_embedder_provider: str | None = None

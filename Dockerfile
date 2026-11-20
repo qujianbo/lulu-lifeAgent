@@ -21,6 +21,7 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.lock.txt
 
 COPY src ./src
+COPY skills ./skills
 COPY migrations ./migrations
 ENV PYTHONPATH="/app/src"
 

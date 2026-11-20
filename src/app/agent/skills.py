@@ -2,6 +2,7 @@
 import logging
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import jieba
@@ -109,6 +110,12 @@ class SkillCatalog:
             selected.append({"name": name, "description": skill.description, "content": body})
             remaining -= len(body)
         return selected
+
+
+@lru_cache(maxsize=8)
+def shared_catalog(directories: str, max_skills: int, character_budget: int) -> SkillCatalog:
+    roots = [Path(p.strip()) for p in directories.split(",") if p.strip()]
+    return SkillCatalog(roots, max_skills=max_skills, character_budget=character_budget)
 
 
 def skill_prompt(context: dict) -> str:

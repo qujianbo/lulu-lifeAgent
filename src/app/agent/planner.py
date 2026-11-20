@@ -1,6 +1,8 @@
 import json
 import logging
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
@@ -8,6 +10,7 @@ from app.agent.schemas import PlannerDecision, PlannerSchemaError, parse_planner
 from app.agent.skills import skill_prompt
 from app.agent.tools.base import ToolArgumentError
 from app.agent.tools.registry import ToolRegistry, UnknownToolError
+from app.services.life_advice.service import brief_result, brief_trace
 from app.services.llm.deepseek import DeepSeekProvider
 from app.services.llm.types import LLMMessage
 
@@ -34,6 +37,16 @@ PLANNER_SYSTEM_PROMPT = """你是生活管家 Agent 的工具规划器。
    final_answer；只有用户目标确实需要下一步时才再返回 call_tool。
 
 工具选择规则：
+- 国内天气优先 weather_query。当前气温、湿度、风况用 current；某日天气或是否会下雨用 forecast，
+  明天 day_offset=1。结合最近对话解析地点，缺少地点先追问，不根据系统时区猜城市。
+  将省份与城市/区县分开传。同名地点让用户选择。境外或超出未来七天的问题使用适合的官方来源。
+- 人生避坑建议、指南导览、生活决策与场景答疑优先调用 life_advice（若已注册）。
+  只说“人生避坑建议”时用 overview 展示资料导览。以会话历史补全主题，回读条目带章号、条号和版本。
+  涉及现行医法财事实，使用官方来源另行核验。
+- 旅行、出游、行程、周末去哪、安排几天：调用 travel_plan_create。需要城市；
+  日期与天数至少给一个，都没有先追问；不要默认用户所在城市。把“下周五”等相对日期
+  按 payload 里的 current_time 归一为 YYYY-MM-DD。
+- 修改刚生成的行程（换地点、换顺序、加/减一天）：调用 travel_plan_revise，只传修改要求。
 - 市场整体、大盘、A股行情、今天市场怎么样：调用 market_overview，market 默认 A股。
 - 个股、指数、ETF 基础行情：调用 market_quote；例如“贵州茅台”“上证指数”“AAPL”。
 - 热门板块、热点概念、强势行业：调用 market_hotspots。
@@ -179,14 +192,17 @@ class ToolCallingPlanner:
         previous_error: str | None,
     ) -> str:
         payload = {
+            "current_time": datetime.now(ZoneInfo("Asia/Shanghai")).strftime(
+                "%Y-%m-%d %H:%M %A"
+            ),
             "user_message": message,
             "memories": context.get("memories") or [],
             "conversation_history": _bounded_history(
                 context.get("conversation_history") or []
             ),
             "pending_action": context.get("pending_action"),
-            "tool_result": tool_result,
-            "tool_trace": tool_trace,
+            "tool_result": brief_result(tool_result),
+            "tool_trace": brief_trace(tool_trace),
             "tools": self.registry.descriptions_for_prompt(),
             "previous_error": previous_error,
         }

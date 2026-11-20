@@ -196,3 +196,29 @@ async def test_invalid_final_stream_never_completes_successfully(
     assert any('event: error' in event for event in events)
     assert not any('event: done' in event for event in events)
     assert 'internal' not in ''.join(events)
+
+
+async def test_progress_events_are_forwarded_and_sink_reset():
+    from app.agent.progress import emit_progress, progress_sink
+
+    async def run():
+        await emit_progress(
+            {
+                "kind": "tool",
+                "scope": "outer",
+                "id": "outer-0",
+                "label": "查询天气",
+                "status": "running",
+            }
+        )
+        return {"content": "ok", "session_id": "s1"}
+
+    stream = chat_events(run)
+    assert "event: status" in await anext(stream)
+    progress = await anext(stream)
+    assert "event: progress" in progress
+    assert json.loads(progress.split("data: ")[1])["label"] == "查询天气"
+    assert "event: delta" in await anext(stream)
+    assert "event: done" in await anext(stream)
+    await stream.aclose()
+    assert progress_sink.get() is None
