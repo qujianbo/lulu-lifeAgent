@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from app.agent.graph import LifeAgentGraph
 from app.agent.tools.base import ToolPolicy
+from app.config import get_settings
 from app.observability import LangSmithMonitor
 from app.observability.metrics import record_agent_result
 from app.services.agent_memory import AgentMemoryService
@@ -83,16 +84,21 @@ class LocalAgentService:
                 "pending_action": pending_action,
             },
         }
+        invoke = self.graph.ainvoke
+        if get_settings().deep_agent_enabled:
+            from app.agent.deep_runtime import DeepAgentRuntime
+
+            invoke = DeepAgentRuntime(self.graph).ainvoke
         started = perf_counter()
         if self.monitor is not None:
             state, trace_id = await self.monitor.invoke(
-                self.graph.ainvoke,
+                invoke,
                 input_state,
                 session_id=resolved_session_id,
                 channel=channel,
             )
         else:
-            state = await self.graph.ainvoke(input_state)
+            state = await invoke(input_state)
             trace_id = None
         end_to_end_latency_ms = round((perf_counter() - started) * 1000)
         result = LocalAgentResult(

@@ -13,11 +13,10 @@ from unittest.mock import patch
 
 import httpx
 
-from app.agent.graph import _direct_tool_response
+from app.agent.graph import LifeAgentGraph, _direct_tool_response
 from app.agent.state import AgentState
 from app.agent.tools import builtin
 from app.agent.tools.base import ToolContext
-from app.agent.tools.governance import ToolGovernance
 from app.services.weather.service import BEIJING
 
 
@@ -151,8 +150,7 @@ async def run_weather_tool(
                 return httpx.Response(200, json=_report(station, now, scenario))
         return httpx.Response(404)
 
-    tool = builtin.build_tool_registry().get("weather_query")
-    args = tool.validate_arguments(arguments)
+    graph = LifeAgentGraph(llm=None)
     ctx = ToolContext(
         user_id=None,
         session_id=None,
@@ -164,6 +162,12 @@ async def run_weather_tool(
     factory = partial(httpx.AsyncClient, transport=httpx.MockTransport(source))
     async with _client_patch_lock:
         with patch.object(builtin, "httpx", SimpleNamespace(AsyncClient=factory)):
-            result = await ToolGovernance().execute(tool, args, ctx)
-    state = AgentState(tool_result=result.data, tool_trace=[{"result": result.data}])
-    return {"data": result.data, "answer": _direct_tool_response(state), "requests": requests}
+            with patch.object(graph, "_tool_context", return_value=ctx):
+                state = await graph.tool_executor(
+                    AgentState(planner={"tool_name": "weather_query", "arguments": arguments})
+                )
+    return {
+        "data": state["tool_result"],
+        "answer": _direct_tool_response(state),
+        "requests": requests,
+    }

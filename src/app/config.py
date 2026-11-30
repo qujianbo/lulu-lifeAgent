@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
     redis_url: str | None = None
 
+    deep_agent_enabled: bool = False
     llm_provider: str = "deepseek"
     llm_gateway_enabled: bool = False
     llm_gateway_base_url: str = "http://litellm:4000"

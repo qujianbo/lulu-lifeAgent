@@ -43,6 +43,8 @@ def test_p0_apis_require_login() -> None:
         "/api/beta/notifications",
     ):
         assert client.get(path).status_code in {401, 503}
+    response = client.delete("/api/beta/conversations/8f5c518c-d435-46cc-8beb-1ec821861269")
+    assert response.status_code in {401, 503}
 
 
 def test_extract_chinese_and_numeric_ordinals() -> None:

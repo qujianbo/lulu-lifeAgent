@@ -153,6 +153,22 @@
         min-height: 0;
         padding-bottom: 16px;
       }
+      .conversation-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 44px;
+        align-items: center;
+      }
+      .conversation-delete {
+        min-height: 44px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .conversation-delete:hover {
+        background: var(--panel);
+      }
       .conversation {
         display: block;
         width: 100%;
@@ -964,7 +980,7 @@
         $("#new-chat").disabled = value;
         $("#logout").disabled = value;
         document
-          .querySelectorAll(".conversation,.suggestion")
+          .querySelectorAll(".conversation,.conversation-delete,.suggestion")
           .forEach((b) => (b.disabled = value));
         messageInput.disabled = value;
         sendButton.type = value ? "button" : "submit";
@@ -1200,7 +1216,17 @@
           b.disabled = busy;
           b.setAttribute("aria-current", String(item.id === sessionId));
           b.onclick = () => switchConversation(item);
-          node.append(b);
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "conversation-delete";
+          remove.textContent = "删除";
+          remove.setAttribute("aria-label", `删除对话：${item.title}`);
+          remove.disabled = busy;
+          remove.onclick = () => deleteConversation(item);
+          const row = document.createElement("div");
+          row.className = "conversation-row";
+          row.append(b, remove);
+          node.append(row);
         });
         $("#chat-title").textContent =
           conversations.find((c) => c.id === sessionId)?.title || "新聊天";
@@ -1209,6 +1235,29 @@
         const data = await (await api("/api/beta/conversations")).json();
         conversations = data.items || [];
         renderConversations();
+      }
+      async function deleteConversation(item) {
+        if (busy || !window.confirm(`确定删除对话「${item.title}」？`)) return;
+        setBusy(true);
+        try {
+          await api(`/api/beta/conversations/${encodeURIComponent(item.id)}`, {
+            method: "DELETE",
+          });
+          conversations = conversations.filter((c) => c.id !== item.id);
+          if (sessionId === item.id) {
+            sessionId = null;
+            history = [];
+            latestTraceId = null;
+            if (storageKey) localStorage.removeItem(storageKey);
+            render();
+          }
+          renderConversations();
+          setStatus("对话已删除");
+        } catch (error) {
+          setStatus(error.message, true);
+        } finally {
+          setBusy(false);
+        }
       }
       async function loadHistory(id) {
         const data = await (

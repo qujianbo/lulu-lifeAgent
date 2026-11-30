@@ -14,6 +14,7 @@ from app.agent.skills import shared_catalog, skill_prompt
 from app.agent.state import AgentState
 from app.agent.tools.base import ToolContext, ToolPolicy
 from app.agent.tools.builtin import build_tool_registry
+from app.agent.tools.framework_weather import build_weather_executor, execute_weather
 from app.agent.tools.governance import ToolGovernance
 from app.config import get_settings
 from app.services.agent_memory import (
@@ -84,6 +85,9 @@ class LifeAgentGraph:
             web_search_service=web_search_service,
         )
         self.tool_governance = ToolGovernance(tool_policy)
+        self.weather_executor = build_weather_executor(
+            self.tool_registry.get("weather_query"), self.tool_governance
+        )
         self.planner_service = ToolCallingPlanner(llm, self.tool_registry)
         self.graph = self._build_graph()
 
@@ -229,9 +233,13 @@ class LifeAgentGraph:
         tool = self.tool_registry.get(tool_name)
         arguments = planner.get("arguments") or {}
         validated_args = tool.validate_arguments(arguments)
-        result = await self.tool_governance.execute(
-            tool, validated_args, self._tool_context(state)
-        )
+        context = self._tool_context(state)
+        if tool_name == "weather_query":
+            result = await execute_weather(
+                self.weather_executor, validated_args.model_dump(), context
+            )
+        else:
+            result = await self.tool_governance.execute(tool, validated_args, context)
         await emit_progress(
             {
                 "kind": "tool",

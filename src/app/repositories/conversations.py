@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Conversation, ConversationMessage
@@ -56,6 +56,24 @@ class ConversationRepository:
         )
         result = await self.session.execute(query)
         return list(result.scalars().all())
+
+    async def delete_for_user(self, *, conversation_uuid: str, user_id: int) -> bool:
+        try:
+            parsed_uuid = UUID(conversation_uuid)
+        except ValueError:
+            return False
+        now = datetime.now(UTC)
+        result = await self.session.execute(
+            update(Conversation)
+            .where(
+                Conversation.conversation_uuid == parsed_uuid,
+                Conversation.user_id == user_id,
+                Conversation.deleted_at.is_(None),
+            )
+            .values(status="deleted", deleted_at=now, updated_at=now, pending_action=None)
+            .returning(Conversation.id)
+        )
+        return result.scalar_one_or_none() is not None
 
     async def add_message(
         self,

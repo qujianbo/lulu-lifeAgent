@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DEFAULT_TIMEOUT=120 \
-    PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+    PIP_INDEX_URL=https://pypi.org/simple/
 
 WORKDIR /app
 
@@ -25,7 +25,7 @@ COPY skills ./skills
 COPY migrations ./migrations
 ENV PYTHONPATH="/app/src"
 
-RUN useradd --create-home --shell /bin/bash appuser
+RUN chmod -R a+rX src skills migrations && useradd --create-home --shell /bin/bash appuser
 USER appuser
 
 EXPOSE 8000

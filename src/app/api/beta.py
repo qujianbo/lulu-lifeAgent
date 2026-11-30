@@ -316,6 +316,23 @@ async def beta_conversations(
     return {"items": [_conversation_item(item) for item in items]}
 
 
+@router.delete("/conversations/{conversation_uuid}")
+async def beta_delete_conversation(
+    conversation_uuid: str,
+    beta_user: BetaUser = BETA_USER_DEPENDENCY,
+    session: AsyncSession | None = DATABASE_SESSION_DEPENDENCY,
+) -> dict[str, bool]:
+    if session is None:
+        raise HTTPException(status_code=503, detail="database is not configured")
+    async with session.begin():
+        deleted = await ConversationRepository(session).delete_for_user(
+            conversation_uuid=conversation_uuid, user_id=beta_user.user_id
+        )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="对话不存在或已删除。")
+    return {"ok": True}
+
+
 @router.get("/conversations/{conversation_uuid}/messages")
 async def beta_conversation_messages(
     conversation_uuid: str,
